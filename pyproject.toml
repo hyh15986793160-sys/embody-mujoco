@@ -1,0 +1,61 @@
+[project]
+name = "mujoco-car"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "casadi>=3.7.2",
+    "ffmpeg>=1.4",
+    "gymnasium>=1.2.3",
+    "imageio>=2.37.2",
+    "matplotlib>=3.10.8",
+    "mediapy>=1.2.6",
+    "mujoco>=3.4.0",
+    "numpy>=2.4.2",
+    "scipy>=1.17.0",
+    "stable-baselines3>=2.7.1",
+    "tensorboard>=2.20.0",
+    "torch>=2.10.0",
+    "torchvision>=0.25.0",
+    "tqdm>=4.67.3",
+]
+
+[tool.ruff]
+line-length = 120  # 代码最大行宽 (这个保留在最外层，因为它同时也影响 formatter)
+
+[tool.ruff.lint]   # 【新增】专门用于 linter 的配置部分
+select = [         # 选择的规则移动到这里
+    "F",
+    "E",
+    "W",
+    "UP",
+    "I",
+]
+ignore = ["E402", "F841", "E501"]  # 忽略的规则也移动到这里
+# F401 代表“导入了但未使用的包”。因为你忽略了它，当你保存时，Ruff 不会帮你自动删除没用的 import。你的代码里会留着灰色的无用引用。
+# F841 定义了但没用的变量（如 x = 1 然后后面没用 x），Ruff 既不会报错，也不会帮你删。
+# E402 如果你把 import 语句写在了代码中间（而不是文件最开头），Ruff 不会管你，也不会帮你挪上去
+# E501 是行长度超出限制的警告，因为你已经在最外层定义了 line-length，所以这里可以忽略
+
+# 4. 针对特定文件的忽略规则 (非常重要)
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]     # 在 __init__.py 中允许“导入但未使用”(用于暴露接口)
+
+[tool.ruff.format]
+quote-style = "double"
+docstring-code-format = true
+# 这里可以显式写出你的偏好，不写就用默认值
+
+[[tool.uv.index]]
+url = "https://mirrors.tuna.tsinghua.edu.cn/pypi/web/simple/"  # 清华源
+default = true  # 设置为默认源
+
+[[tool.uv.index]]
+name = "pytorch-cu126"
+url = "https://download.pytorch.org/whl/cu126"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu126" }
+torchvision = { index = "pytorch-cu126" }

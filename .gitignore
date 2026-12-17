@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+backup/
+results/
+screenshot.png
+media/_check_rl_scene.png
+.DS_Store
+Thumbs.db
