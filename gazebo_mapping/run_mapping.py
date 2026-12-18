@@ -175,6 +175,11 @@ def parse_args(argv=None):
     p.add_argument("--keep-existing", action="store_true", help="不清理已有 gzserver/gzclient")
     p.add_argument("--teleop", choices=("auto", "manual", "none"), default="auto",
                    help="auto=尝试新开终端，manual=只提示，none=不启动")
+    p.add_argument("--auto", action="store_true",
+                   help="无人值守：用 odom 闭环自动司机走覆盖路线，走完自动停车/保存/退出")
+    p.add_argument("--auto-route", default=None,
+                   help="自动司机路线 YAML；默认包内 config/arena_tour.yaml")
+    p.add_argument("--auto-timeout", type=float, default=360.0)
     p.add_argument("--ready-timeout", type=float, default=120.0)
     p.add_argument("--no-convert", action="store_true", help="保存后不调用 MuJoCo map_builder")
     return p.parse_args(argv)
@@ -232,6 +237,8 @@ def main(argv=None):
 
     reader = threading.Thread(target=tee, daemon=True)
     reader.start()
+    mapper = None
+    mapper_reader = None
     saved = False
     try:
         print(f"[mapping] 等待 {PACKAGE_NAME} 启动、Gazebo spawn 和 SLAM 激活（最多 {args.ready_timeout:.0f} s）...", flush=True)
@@ -249,26 +256,75 @@ def main(argv=None):
 
         print("\n" + "=" * 72)
         print("[mapping] 已就绪：/map 正在发布。保持本终端运行，不要 Ctrl+C。")
-        opened = False
-        if args.teleop == "auto":
-            opened = launch_teleop_window(env)
-        if args.teleop != "none" and not opened:
-            print("[mapping] 请另开终端 C 执行:")
-            print(f"  source /opt/ros/humble/setup.bash && source {INSTALL_SETUP}")
-            print("  ros2 run teleop_twist_keyboard teleop_twist_keyboard")
-            print("  i 前进 / , 后退 / j 左转 / l 右转 / k 立即停车；先用 z 降速。")
-        elif opened:
-            print("[mapping] 已尝试打开新终端 'LIMO Teleop'；若没弹出，请按上面的命令手动开。")
-        print("  RViz 中关闭 TF 可减少坐标轴和标签遮挡。")
-        print("=" * 72)
-        input("\n[mapping] 扫图完成、车停稳后，回到本终端按 Enter 保存地图: ")
-        stop_robot()
-        time.sleep(0.3)
+        if args.auto:
+            route = Path(args.auto_route).expanduser().resolve() if args.auto_route else (
+                PACKAGE_DIR / "config" / "arena_tour.yaml"
+            )
+            if not route.is_file():
+                raise RuntimeError(f"自动建图路线文件不存在: {route}")
+            print(f"[mapping] --auto 自动司机启动；route={route}")
+            mapper_cmd = sourced(
+                f"exec ros2 run {PACKAGE_NAME} auto_mapper --ros-args -p route_file:={q(route)}"
+            )
+            mapper = subprocess.Popen(
+                ["bash", "-c", mapper_cmd], env=env, stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,
+            )
+
+            def tee_mapper():
+                for line in mapper.stdout:
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    log_file.write(line)
+                    log_file.flush()
+
+            mapper_reader = threading.Thread(target=tee_mapper, daemon=True)
+            mapper_reader.start()
+            print("[mapping] 自动沿覆盖路线行驶，无需键盘；走完会自动保存并退出。", flush=True)
+            m_start = time.time()
+            while mapper.poll() is None:
+                if time.time() - m_start > args.auto_timeout:
+                    raise RuntimeError(f"自动司机超时 ({args.auto_timeout:.0f}s)")
+                if proc.poll() is not None:
+                    raise RuntimeError(f"自动行驶中 mapping launch 退出，exit={proc.returncode}")
+                time.sleep(0.25)
+            mapper_reader.join(timeout=3)
+            if mapper.returncode != 0:
+                raise RuntimeError(f"自动司机未成功完成，exit={mapper.returncode}；查看 above auto_mapper 日志")
+            # Allow SLAM to fold in the final stationary scans before saving.
+            stop_robot()
+            time.sleep(2.0)
+            print("[mapping] 自动路线完成，开始保存地图 ...", flush=True)
+        else:
+            opened = False
+            if args.teleop == "auto":
+                opened = launch_teleop_window(env)
+            if args.teleop != "none" and not opened:
+                print("[mapping] 请另开终端 C 执行:")
+                print(f"  source /opt/ros/humble/setup.bash && source {INSTALL_SETUP}")
+                print("  ros2 run teleop_twist_keyboard teleop_twist_keyboard")
+                print("  i 前进 / , 后退 / j 左转 / l 右转 / k 立即停车；先用 z 降速。")
+            elif opened:
+                print("[mapping] 已尝试打开新终端 'LIMO Teleop'；若没弹出，请按上面的命令手动开。")
+            print("  RViz 中关闭 TF 可减少坐标轴和标签遮挡。")
+            print("=" * 72)
+            input("\n[mapping] 扫图完成、车停稳后，回到本终端按 Enter 保存地图: ")
+            stop_robot()
+            time.sleep(0.3)
+        save_attempts = 0
         while True:
+            save_attempts += 1
             rc = subprocess.run(["bash", str(SAVE_SCRIPT), prefix], env=env).returncode
             if rc == 0:
                 saved = True
                 break
+            if args.auto and save_attempts >= 2:
+                print("[mapping] 自动保存连续失败，停止。", file=sys.stderr)
+                break
+            if args.auto:
+                print("[mapping] 自动保存失败，1 秒后重试 ...", flush=True)
+                time.sleep(1.0)
+                continue
             try:
                 ans = input("[mapping] 保存失败。直接 Enter 重试，输入 q 放弃: ").strip().lower()
             except EOFError:
@@ -280,6 +336,17 @@ def main(argv=None):
     except Exception as exc:
         print(f"\n[mapping] ERROR: {exc}", file=sys.stderr)
     finally:
+        if mapper is not None and mapper.poll() is None:
+            try:
+                os.killpg(mapper.pid, signal.SIGINT)
+                mapper.wait(timeout=5)
+            except Exception:
+                try:
+                    os.killpg(mapper.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+        if mapper_reader is not None:
+            mapper_reader.join(timeout=2)
         print("[mapping] 关闭 ROS launch / Gazebo ...", flush=True)
         stop_process_tree(proc)
         reader.join(timeout=3)

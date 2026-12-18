@@ -54,6 +54,8 @@ python3 gazebo_mapping/run_mapping.py
 --build            源码变化后强制重建 ROS 工作区
 --teleop manual    不自动开新窗口，只提示你在另一个终端运行 teleop
 --keep-existing    不自动 pkill 残留 gzserver/gzclient
+--auto             无人值守自动行驶扫图：走完覆盖路线后自动停车、保存、退出
+--auto-route PATH  自动司机的路线 YAML；默认包内 config/arena_tour.yaml
 ```
 
 例：换一个世界、换一个输出名、无 RViz：
@@ -66,6 +68,24 @@ python3 gazebo_mapping/run_mapping.py \
 
 键盘遥操作：终端先 `z` 降速；`i` 前进、`,` 后退、`j` 左转、`l` 右转、`k` 立刻停车。
 若自动弹窗失败，脚本会打印手动开 teleop 的完整命令。
+
+## 全自动建图（当前 arena 无需键盘）
+
+```bash
+cd ~/embody-mujoco
+python3 gazebo_mapping/run_mapping.py --auto --out maps/my_map_auto
+```
+
+`--auto` 会启动 `limo_patrol_mapping/auto_mapper`：它订阅 `/odom`、只向 `/cmd_vel` 发
+`linear.x/angular.z`，逐点“原地转向 → 直线行驶并修正航向 → 近点减速 → 停稳”，按
+`config/arena_tour.yaml` 自动走完 8 m×8 m arena（包括两个西侧房间），回起点后停车。
+随后 `run_mapping.py` 在 SLAM 仍在线时自动保存地图、关闭 launch、调用 `map_builder`。
+无需人工按 Enter，也无需遥操作窗口。
+
+说明：`--auto` 的默认路线是为 `patrol_world.world` 设计的无碰撞覆盖路线；换完全不同的
+world 时，通过 `--auto-route another_route.yaml` 提供该场的路线（坐标为 odom/map 世界坐标）。
+它在已有边界/障碍的已知场地内自动行驶，**不是**在任意未知迷宫里做 frontier exploration。
+自动司机到达每个 waypoint 的日志、命令和总时间都会打印，并按 odom 闭环控制，不靠盲定时。
 
 ## 手工方式（排错用）
 

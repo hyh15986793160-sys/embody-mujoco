@@ -17,6 +17,7 @@
 | `maps/demo_map.pgm/.yaml`、`demo_waypoints.yaml` | 120×120、0.05 m 分辨率的 6 m 测试地图与 A/B/C 巡检点 | 可用于单测 |
 | `scripts/run_patrol.py` | A* + 路径 shortcut/圆角平滑 + 现有 `MPCController` + 四轮 LIMO 的巡检原型 | **部分通过，回程未通过** |
 | `gazebo_mapping/` | 可选、项目内自包含的 Gazebo Classic 建图工具：独立 ROS 2 包 `limo_patrol_mapping`、嵌入的官方 `limo_car`、8 m×8 m 测试 arena、通用 `run_mapping.py` | 已写并推送分支；虚拟机待按 README 编译验证 |
+| `gazebo_mapping/run_mapping.py --auto` | 自动司机节点：`/odom` 闭环转向/直行/减速，按 `config/arena_tour.yaml` 覆盖当前 arena，完成后自动保存/退出 | 已写并推送分支；待虚拟机实跑验证 |
 
 ## 目前已经验证的
 
