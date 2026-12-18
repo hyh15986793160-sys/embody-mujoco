@@ -1,7 +1,7 @@
-build/
-install/
-log/
-logs/
+/build/
+/install/
+/log/
+/logs/
 __pycache__/
 ros_ws/build/
 ros_ws/install/
