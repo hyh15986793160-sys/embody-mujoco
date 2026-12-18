@@ -1,0 +1,100 @@
+# Gazebo 建图工具（可选、项目内自包含）
+
+这个目录只服务于方案阶段 2.5：**借用 Gazebo Classic 产生一张 ROS `map_server` 格式的 `pgm+yaml`**。
+它不是 `embody-mujoco` 的 MuJoCo 运行依赖，主流程的 Python 环境仍然是仓库根目录的 `.venv`。
+建图完成后，MuJoCo 的地图导入、规划、控制和巡检都在仓库根目录及 `maps/` 内完成。
+
+## 为什么放在这里
+
+- 当前任务仓库是 `embody-mujoco`；地图默认直接存到 `../maps/`，不写入旧 yolo 项目。
+- 仅依赖系统安装的 ROS 2 Humble、Gazebo Classic 11、`slam_toolbox`、`nav2_map_server`、
+  `teleop_twist_keyboard`、`rviz2`（apt 软件，不是另一个课程仓库）。
+- `ros_ws/src/limo_patrol_mapping` 是只负责建图的精简 ROS 包，不包含手势识别、UDP 桥或旧控制节点。
+- `ros_ws/src/limo_car` 是从官方 `agilexrobotics/limo_ros2`（`humble`，Apache-2.0）
+  嵌入的 LIMO 模型/URDF 子集；保留全部 xacro 文本与渲染所需的两个 `.dae` 网格，
+  去掉了未使用的 `.stl`，所以无需从 `~/yolo-ros` 解析 LIMO 模型。
+- 这里的 `build/install/log` 都由 `.gitignore` 排除，可随时重建。
+
+## 首次编译
+
+必须在**系统 Python 3.10**下构建，不要在 `(embody-mujoco)` venv 里运行 ROS：
+
+```bash
+cd ~/embody-mujoco
+deactivate 2>/dev/null || true
+source /opt/ros/humble/setup.bash
+
+cd ~/embody-mujoco/gazebo_mapping/ros_ws
+colcon build --symlink-install --parallel-workers 2 --event-handlers console_direct+
+```
+
+## 一键建图（通用会话脚本）
+
+```bash
+cd ~/embody-mujoco
+python3 gazebo_mapping/run_mapping.py
+```
+
+脚本会：
+
+1. 如工作区还未编译，自动在这里 `colcon build`；
+2. 清理残留 `gzserver/gzclient`，以 `gui:=false rviz:=true` 启动默认 `patrol_world.world`；
+3. 等 `/map` 真正发布后，尝试新开一个 `LIMO Teleop` 终端运行键盘遥操作；
+4. 你开完一圈回到运行脚本的终端按 Enter；
+5. 自动发送零速，在 SLAM 仍在线时调用 `map_saver_cli` 保存到 `maps/my_map.pgm/.yaml`；
+6. 关闭 launch/Gazebo，并调用项目 `.venv/bin/python scripts/map_builder.py --map ...` 生成 MuJoCo 场景/规划栅格。
+
+常用参数：
+
+```text
+--world PATH       任意 Gazebo .world 文件；默认本包 patrol_world.world
+--out PREFIX       输出地图前缀；默认 ~/embody-mujoco/maps/my_map
+--no-rviz          不启动 RViz（虚拟机更省资源）
+--no-convert       只保存 pgm+yaml，不自动调用 MuJoCo map_builder
+--build            源码变化后强制重建 ROS 工作区
+--teleop manual    不自动开新窗口，只提示你在另一个终端运行 teleop
+--keep-existing    不自动 pkill 残留 gzserver/gzclient
+```
+
+例：换一个世界、换一个输出名、无 RViz：
+
+```bash
+python3 gazebo_mapping/run_mapping.py \
+  --world /absolute/path/to/another.world \
+  --out maps/another_map --no-rviz
+```
+
+键盘遥操作：终端先 `z` 降速；`i` 前进、`,` 后退、`j` 左转、`l` 右转、`k` 立刻停车。
+若自动弹窗失败，脚本会打印手动开 teleop 的完整命令。
+
+## 手工方式（排错用）
+
+终端 A：
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/embody-mujoco/gazebo_mapping/ros_ws/install/setup.bash
+ros2 launch limo_patrol_mapping mapping_sim.launch.py gui:=false rviz:=true
+```
+
+终端 B：
+
+```bash
+source /opt/ros/humble/setup.bash
+source ~/embody-mujoco/gazebo_mapping/ros_ws/install/setup.bash
+ros2 run teleop_twist_keyboard teleop_twist_keyboard
+```
+
+终端 C（建图 launch 仍运行时保存）：
+
+```bash
+bash ~/embody-mujoco/gazebo_mapping/ros_ws/src/limo_patrol_mapping/scripts/save_map.sh \
+  ~/embody-mujoco/maps/my_map
+```
+
+## 默认世界 `patrol_world.world`
+
+8 m×8 m 封闭场地：外边墙 + 两面房间隔墙 + 中央障碍，墙高 0.8 m、厚 0.15 m，
+门洞/通道 >2 m；初始位姿 `(0,0,0)`，四周留足激光建图特征。
+LIMO 的 `laser_link` 来自官方 URDF 宏，Sensor 插件输出 `/scan`（约 10 Hz）；
+`/odom` 约 100 Hz。**不启动** `gesture_commander`、fake、`limo_base`。

@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""通用 Gazebo Classic + slam_toolbox 建图会话脚本（LIMO 巡检项目的可选工具）。
+
+运行在系统 Python 3.10 即可，不导入 rclpy；ROS/Gazebo 由子进程调用。
+
+流程：
+  1. 缺省/需要时在 gazebo_mapping/ros_ws 里 colcon build（只使用本仓库源码）；
+  2. 清理残留 gzserver/gzclient，启动任意指定 SDF world 的 mapping_sim.launch.py；
+  3. 等 /map 真正出现，自动打开（或提示手动打开）teleop_twist_keyboard；
+  4. 你开完一圈回来按 Enter，脚本先发零速，在 SLAM 仍运行时保存到 maps/<name>；
+  5. 关闭 launch，校验 PGM/YAML，并尝试调用项目 .venv 的 map_builder.py 转换。
+
+例：
+  python3 gazebo_mapping/run_mapping.py
+  python3 gazebo_mapping/run_mapping.py --world /path/to/other.world --out maps/other_map --no-rviz
+  python3 gazebo_mapping/run_mapping.py --build       # 源码变化后强制重建工作区
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO_ROOT = HERE.parent
+ROS_WS = HERE / "ros_ws"
+INSTALL_SETUP = ROS_WS / "install" / "setup.bash"
+PACKAGE_NAME = "limo_patrol_mapping"
+PACKAGE_DIR = ROS_WS / "src" / PACKAGE_NAME
+DEFAULT_WORLD = PACKAGE_DIR / "worlds" / "patrol_world.world"
+SAVE_SCRIPT = PACKAGE_DIR / "scripts" / "save_map.sh"
+DEFAULT_OUT = REPO_ROOT / "maps" / "my_map"
+LOG_DIR = HERE / "logs"
+
+
+def clean_env():
+    """Drop inherited ROS/venv state so Humble always uses system Python 3.10."""
+    env = os.environ.copy()
+    for key in list(env):
+        if (
+            key.startswith("ROS_")
+            or key.startswith("AMENT_")
+            or key.startswith("COLCON_")
+            or key
+            in {
+                "CMAKE_PREFIX_PATH",
+                "PYTHONPATH",
+                "PYTHONHOME",
+                "VIRTUAL_ENV",
+                "CONDA_PREFIX",
+                "LD_LIBRARY_PATH",
+                "RMW_IMPLEMENTATION",
+            }
+        ):
+            env.pop(key, None)
+    env["PATH"] = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/games:/usr/local/games:/snap/bin"
+    env["PYTHONNOUSERSITE"] = "1"
+    return env
+
+
+def sourced(command):
+    """Shell snippet: ROS Humble first, then only this repo's gazebo workspace."""
+    return (
+        f"source /opt/ros/humble/setup.bash && "
+        f"source {shlex.quote(str(INSTALL_SETUP))} && {command}"
+    )
+
+
+def q(path):
+    return shlex.quote(str(path))
+
+
+def build_workspace():
+    print("[mapping] 首次运行或 --build：在 gazebo_mapping/ros_ws 编译本项目 ROS 包 ...", flush=True)
+    cmd = (
+        f"cd {q(ROS_WS)} && source /opt/ros/humble/setup.bash && "
+        "colcon build --symlink-install --parallel-workers 2 --event-handlers console_direct+"
+    )
+    result = subprocess.run(["bash", "-c", cmd], env=clean_env())
+    if result.returncode != 0 or not INSTALL_SETUP.exists():
+        raise RuntimeError("colcon build 失败；请查看上面输出。确认没有激活项目 venv，且已安装 ROS Humble 依赖。")
+
+
+def stop_stale_gazebo():
+    for name in ("gzclient", "gzserver"):
+        subprocess.run(["pkill", "-x", name], env=clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    time.sleep(0.5)
+
+
+def map_ready(timeout_s=8):
+    probe = sourced("timeout 6 ros2 topic echo /map --once --field info.resolution")
+    try:
+        r = subprocess.run(
+            ["bash", "-c", probe], env=clean_env(), text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired:
+        return False
+    return r.returncode == 0 and any(ch.isdigit() for ch in r.stdout or "")
+
+
+def stop_robot():
+    msg = "'{linear: {x: 0.0, y: 0.0, z: 0.0}, angular: {x: 0.0, y: 0.0, z: 0.0}}'"
+    cmd = sourced(f"timeout 5 ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist {msg}")
+    subprocess.run(["bash", "-c", cmd], env=clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def launch_teleop_window(env):
+    """Best-effort new GNOME Terminal running teleop; returns True if spawned."""
+    if not env.get("DISPLAY"):
+        return False
+    terminal = shutil.which("gnome-terminal", path=env["PATH"])
+    if not terminal:
+        return False
+    teleop = sourced("ros2 run teleop_twist_keyboard teleop_twist_keyboard")
+    cmd = (
+        "unset VIRTUAL_ENV PYTHONHOME CONDA_PREFIX; "
+        "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
+        + teleop
+    )
+    try:
+        proc = subprocess.Popen(
+            [terminal, "--title=LIMO Teleop",
+             "--", "bash", "-c", cmd],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        time.sleep(1.0)
+        return proc.poll() is None
+    except Exception as exc:
+        print(f"[mapping] 自动打开遥操作终端失败: {exc}")
+        return False
+
+
+def stop_process_tree(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        os.killpg(proc.pid, signal.SIGINT)
+    except ProcessLookupError:
+        return
+    try:
+        proc.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        try:
+            os.killpg(proc.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait(timeout=5)
+    # gzserver normally dies with the launch; remove any orphan left by gz.
+    for name in ("gzclient", "gzserver"):
+        subprocess.run(["pkill", "-x", name], env=clean_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description="一键 Gazebo+slam_toolbox 建图（保存到 embody-mujoco/maps）")
+    p.add_argument("--world", default=str(DEFAULT_WORLD), help="任意 Gazebo SDF .world 路径")
+    p.add_argument("--out", default=str(DEFAULT_OUT), help="地图输出前缀，默认 maps/my_map")
+    p.add_argument("--rviz", action=argparse.BooleanOptionalAction, default=True)
+    p.add_argument("--build", action="store_true", help="强制重新 colcon build 本仓库 ROS 工作区")
+    p.add_argument("--keep-existing", action="store_true", help="不清理已有 gzserver/gzclient")
+    p.add_argument("--teleop", choices=("auto", "manual", "none"), default="auto",
+                   help="auto=尝试新开终端，manual=只提示，none=不启动")
+    p.add_argument("--ready-timeout", type=float, default=120.0)
+    p.add_argument("--no-convert", action="store_true", help="保存后不调用 MuJoCo map_builder")
+    return p.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    world = Path(args.world).expanduser().resolve()
+    if not world.is_file():
+        raise SystemExit(f"[mapping] world 文件不存在: {world}")
+    out = args.out
+    if out in ("maps/my_map", str(DEFAULT_OUT)):
+        out = str(DEFAULT_OUT)
+    out_path = Path(out).expanduser().resolve()
+    if out_path.suffix.lower() in (".yaml", ".pgm"):
+        out_path = out_path.with_suffix("")
+    prefix = str(out_path)
+    script_missing = not SAVE_SCRIPT.is_file()
+    if script_missing:
+        raise SystemExit(f"[mapping] 缺少 {SAVE_SCRIPT}")
+
+    if args.build or not INSTALL_SETUP.exists():
+        try:
+            build_workspace()
+        except Exception as exc:
+            print(f"[mapping] ERROR: {exc}", file=sys.stderr)
+            return 2
+
+    env = clean_env()
+    if not args.keep_existing:
+        stop_stale_gazebo()
+    LOG_DIR.mkdir(parents=True, exist_ok=True)
+    log_path = LOG_DIR / "last_mapping.log"
+    log_file = log_path.open("w", encoding="utf-8")
+    print(f"[mapping] world = {world}")
+    print(f"[mapping] output = {prefix}.{{pgm,yaml}}")
+    print(f"[mapping] launch log = {log_path}")
+    launch_cmd = (
+        f"source /opt/ros/humble/setup.bash && source {q(INSTALL_SETUP)} && "
+        f"exec ros2 launch {PACKAGE_NAME} mapping_sim.launch.py "
+        f"gui:=false rviz:={'true' if args.rviz else 'false'} use_sim_time:=true "
+        f"world:={q(world)}"
+    )
+    proc = subprocess.Popen(
+        ["bash", "-c", launch_cmd], env=env, stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT, text=True, bufsize=1, start_new_session=True,
+    )
+
+    def tee():
+        for line in proc.stdout:
+            sys.stdout.write(line)
+            sys.stdout.flush()
+            log_file.write(line)
+            log_file.flush()
+
+    reader = threading.Thread(target=tee, daemon=True)
+    reader.start()
+    saved = False
+    try:
+        print(f"[mapping] 等待 {PACKAGE_NAME} 启动、Gazebo spawn 和 SLAM 激活（最多 {args.ready_timeout:.0f} s）...", flush=True)
+        start = time.time()
+        ready = False
+        while time.time() - start < args.ready_timeout:
+            if proc.poll() is not None:
+                raise RuntimeError(f"mapping launch 提前退出，exit={proc.returncode}；见上方日志 {log_path}")
+            if map_ready():
+                ready = True
+                break
+            time.sleep(1.5)
+        if not ready:
+            raise RuntimeError(f"等待 /map 超时；见日志 {log_path}")
+
+        print("\n" + "=" * 72)
+        print("[mapping] 已就绪：/map 正在发布。保持本终端运行，不要 Ctrl+C。")
+        opened = False
+        if args.teleop == "auto":
+            opened = launch_teleop_window(env)
+        if args.teleop != "none" and not opened:
+            print("[mapping] 请另开终端 C 执行:")
+            print(f"  source /opt/ros/humble/setup.bash && source {INSTALL_SETUP}")
+            print("  ros2 run teleop_twist_keyboard teleop_twist_keyboard")
+            print("  i 前进 / , 后退 / j 左转 / l 右转 / k 立即停车；先用 z 降速。")
+        elif opened:
+            print("[mapping] 已尝试打开新终端 'LIMO Teleop'；若没弹出，请按上面的命令手动开。")
+        print("  RViz 中关闭 TF 可减少坐标轴和标签遮挡。")
+        print("=" * 72)
+        input("\n[mapping] 扫图完成、车停稳后，回到本终端按 Enter 保存地图: ")
+        stop_robot()
+        time.sleep(0.3)
+        while True:
+            rc = subprocess.run(["bash", str(SAVE_SCRIPT), prefix], env=env).returncode
+            if rc == 0:
+                saved = True
+                break
+            try:
+                ans = input("[mapping] 保存失败。直接 Enter 重试，输入 q 放弃: ").strip().lower()
+            except EOFError:
+                ans = "q"
+            if ans == "q":
+                break
+    except KeyboardInterrupt:
+        print("\n[mapping] 已取消；未保存地图。")
+    except Exception as exc:
+        print(f"\n[mapping] ERROR: {exc}", file=sys.stderr)
+    finally:
+        print("[mapping] 关闭 ROS launch / Gazebo ...", flush=True)
+        stop_process_tree(proc)
+        reader.join(timeout=3)
+        log_file.close()
+        if proc.poll() is None:
+            print("[mapping] WARN: launch 进程仍未退出", flush=True)
+
+    if not saved:
+        return 1
+    pgm, yaml = Path(prefix + ".pgm"), Path(prefix + ".yaml")
+    if not (pgm.is_file() and pgm.stat().st_size > 0 and yaml.is_file() and yaml.stat().st_size > 0):
+        print("[mapping] ERROR: 保存结果缺失或为空", file=sys.stderr)
+        return 1
+    print(f"[mapping] 已保存: {pgm} ({pgm.stat().st_size} bytes), {yaml} ({yaml.stat().st_size} bytes)")
+    if not args.no_convert:
+        venv_python = REPO_ROOT / ".venv" / "bin" / "python"
+        if venv_python.is_file():
+            print("[mapping] 尝试用项目 .venv 的 map_builder.py 生成 MuJoCo 场景与膨胀栅格 ...", flush=True)
+            conv = subprocess.run(
+                [str(venv_python), str(REPO_ROOT / "scripts" / "map_builder.py"), "--map", str(yaml)],
+                cwd=str(REPO_ROOT),
+            )
+            if conv.returncode != 0:
+                print("[mapping] WARN: 地图已保存，但自动转换失败；MuJoCo 主流程不受影响。")
+        else:
+            print("[mapping] 未找到项目 .venv，跳过自动 map_builder 转换。")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

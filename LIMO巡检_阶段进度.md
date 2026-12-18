@@ -16,6 +16,7 @@
 | `scripts/map_builder.py` | pgm+yaml → `ob_*` box 障碍（矩形合并）+ 四面边界墙 + 膨胀规划栅格 `.npz/.npy` | 在 6 m×6 m demo 上通过 |
 | `maps/demo_map.pgm/.yaml`、`demo_waypoints.yaml` | 120×120、0.05 m 分辨率的 6 m 测试地图与 A/B/C 巡检点 | 可用于单测 |
 | `scripts/run_patrol.py` | A* + 路径 shortcut/圆角平滑 + 现有 `MPCController` + 四轮 LIMO 的巡检原型 | **部分通过，回程未通过** |
+| `gazebo_mapping/` | 可选、项目内自包含的 Gazebo Classic 建图工具：独立 ROS 2 包 `limo_patrol_mapping`、嵌入的官方 `limo_car`、8 m×8 m 测试 arena、通用 `run_mapping.py` | 已写并推送分支；虚拟机待按 README 编译验证 |
 
 ## 目前已经验证的
 
@@ -32,8 +33,9 @@
 - **C→A 尚未通过**：低速转向死区、较大的最小转弯半径与回程连续弯叠加，原型会偏离并碰到 `ob_*` 障碍；需要做曲率降速、转向指令补偿或合适的分段停车对准。
 - 到点半径暂时依赖 0.17–0.18 m 才稳定，余量偏小，需要继续调控制器。
 - `test_limo_map.py` 正式自动断言还没写。
-- 阶段 2.5 的 Gazebo world / 激光插件 / `mapping_sim.launch.py` / `save_map.sh` 还没写。
-- 虚拟机当前没有找到旧 `~/yolo-ros` 或 `limo_gesture_car`，且未安装 `ros-humble-slam-toolbox`、`ros-humble-nav2-map-server`；真实 `my_map` 尚未产出。
+- `gazebo_mapping/` 的独立 ROS 工作区尚未在虚拟机重新编译/完整回归；此前旧 `yolo-ros` 分支上的同名建图包已实测 `/scan≈9.99 Hz`、`/odom≈100 Hz`、`slam_toolbox` 收到扫描并生成地图。
+- 虚拟机已保存第一张 `maps/my_map.pgm`、`maps/my_map.yaml`（158×158、0.05 m、origin≈[-3.94,-3.94,0]）；尚未做栅格连通性/噪点/巡检点适用性检查，也尚未提交到本分支。
+- `/imu/data` 未发布（官方 URDF 只有 IMU link，无传感器插件）；当前方案只要求激光和里程计，不影响 SLAM。
 - 尚未用真实 SLAM 地图验证；GUI viewer / 录制 / 最终 README 与实验报告尚未补全。
 
 ## 在虚拟机中快速验证本分支现有部分
