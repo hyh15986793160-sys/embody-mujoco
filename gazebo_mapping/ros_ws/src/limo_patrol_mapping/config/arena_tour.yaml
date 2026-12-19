@@ -1,0 +1,33 @@
+# Automatic mapping tour for worlds/patrol_world.world (8 m x 8 m arena).
+# Coordinates are in the ROS odom/map frame (same as the SDF world origin).
+# The route is collision-free for the course LIMO footprint and deliberately
+# backtracks through the two western rooms so their inner walls are observed.
+max_linear_speed: 0.26
+max_angular_speed: 0.50
+heading_gain: 1.15
+drive_heading_gain: 1.05
+max_drive_yaw_correction: 0.24
+approach_gain: 0.72
+heading_tolerance_deg: 5.0
+reacquire_heading_deg: 18.0
+arrival_tolerance: 0.085
+settle_time: 0.45
+waypoint_timeout: 45.0
+# The vehicle turns slowly in Gazebo (front wheels are passive, rear diff only).
+# 300 s was too tight: a clean run reached waypoint 8/11 then 9/11 in 300 s.
+max_total_time: 480.0
+log_interval: 2.0
+
+# Start pose is the Gazebo spawn pose (0, 0, yaw=0, facing +x).
+waypoints:
+  - {name: "south_lane", x: 0.0, y: -3.0}
+  - {name: "south_east", x: 3.0, y: -3.0}
+  - {name: "east_north", x: 3.0, y: 3.0}
+  - {name: "north_west", x: -2.5, y: 3.25}
+  - {name: "north_passage", x: 0.0, y: 3.25}
+  - {name: "west_door_east", x: 0.0, y: 1.2}
+  - {name: "west_room_entry", x: -2.5, y: 1.2}
+  - {name: "west_room_south", x: -2.5, y: -3.0}
+  - {name: "west_room_return", x: -2.5, y: 1.2}
+  - {name: "west_door_exit", x: 0.0, y: 1.2}
+  - {name: "start", x: 0.0, y: 0.0}

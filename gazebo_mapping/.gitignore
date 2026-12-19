@@ -1,0 +1,12 @@
+/build/
+/install/
+/log/
+/logs/
+__pycache__/
+ros_ws/build/
+ros_ws/install/
+ros_ws/log/
+ros_ws/src/**/__pycache__/
+ros_ws/src/**/egg-info/
+ros_ws/src/**/*.egg-info/
+*.pyc

@@ -139,3 +139,167 @@ class Robot:
         theta_new = theta + w * dt
 
         return np.array([x_new, y_new, theta_new])
+
+
+class LimoRobot:
+    """LIMO four-wheel differential-drive adapter for the course vehicle.
+
+    The geometry constants come from ``limo_sim.urdf.xacro`` /
+    ``limo_ackerman_base.xacro`` (not from the different LIMO Pro model).
+    ``set_ctrl`` accepts a body-frame command ``(v [m/s], w [rad/s])`` and
+    converts it to four wheel-speed targets.  All four wheels are driven at
+    the same speed on each side.  Wheel spin about +y is positive when the
+    vehicle moves in +x.
+
+    The public methods used by the rest of the project (``set_ctrl``,
+    ``get_state``, ``get_pos``, ``get_yaw``) deliberately mirror ``Robot``.
+    """
+
+    BASE_MASS = 2.1557
+    WHEEL_MASS = 0.5
+    WHEELBASE = 0.20
+    TRACK = 0.14
+    WHEEL_RADIUS = 0.045
+    WHEEL_WIDTH = 0.045
+    WHEEL_HALF_WIDTH = WHEEL_WIDTH / 2.0
+    BASE_HEIGHT = 0.10
+    BASE_SIZE = (0.13, 0.12, 0.10)
+    BASE_Z = 0.145998
+    WHEEL_Z = -0.100998
+    MAX_WHEEL_SPEED = 30.0
+
+    WHEEL_BODIES = (
+        "front_left_wheel",
+        "front_right_wheel",
+        "rear_left_wheel",
+        "rear_right_wheel",
+    )
+    WHEEL_JOINTS = (
+        "front_left_joint",
+        "front_right_joint",
+        "rear_left_joint",
+        "rear_right_joint",
+    )
+    WHEEL_ACTUATORS = (
+        "front_left_motor",
+        "front_right_motor",
+        "rear_left_motor",
+        "rear_right_motor",
+    )
+    # Contribution of +w to wheel surface speed: -w*y_wheel.  Left wheels
+    # (y > 0) slow down for a positive (counter-clockwise/left) turn.
+    WHEEL_TURN_SIGNS = (-1, 1, -1, 1)
+
+    def __init__(
+        self,
+        model,
+        data,
+        robot_body_name="base_link",
+        wheel_joint_names=WHEEL_JOINTS,
+        wheel_actuator_names=WHEEL_ACTUATORS,
+        max_v=1.0,
+        max_w=1.5,
+        wheel_radius=WHEEL_RADIUS,
+        track=TRACK,
+    ):
+        self.model = model
+        self.data = data
+        self.max_v = float(max_v)
+        self.max_w = float(max_w)
+        self.wheel_radius = float(wheel_radius)
+        self.track = float(track)
+
+        self.robot_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, robot_body_name)
+        if self.robot_id < 0:
+            raise ValueError(f"[LimoRobot] Cannot find body '{robot_body_name}'.")
+        self.jnt_id = model.body_jntadr[self.robot_id]
+        if self.jnt_id < 0 or model.jnt_type[self.jnt_id] != mujoco.mjtJoint.mjJNT_FREE:
+            raise ValueError("[LimoRobot] base_link must have a free joint.")
+        self.adr = int(model.jnt_qposadr[self.jnt_id])
+
+        self.joint_ids = []
+        self.joint_dofadrs = []
+        for name in wheel_joint_names:
+            jid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, name)
+            if jid < 0 or model.jnt_type[jid] != mujoco.mjtJoint.mjJNT_HINGE:
+                raise ValueError(f"[LimoRobot] Cannot find wheel hinge '{name}'.")
+            self.joint_ids.append(jid)
+            self.joint_dofadrs.append(int(model.jnt_dofadr[jid]))
+
+        self.ctrl_idx = []
+        for name in wheel_actuator_names:
+            aid = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_ACTUATOR, name)
+            if aid < 0:
+                raise ValueError(f"[LimoRobot] Cannot find actuator '{name}'.")
+            self.ctrl_idx.append(aid)
+
+        self.robot_geom_ids = {
+            gid
+            for gid in range(model.ngeom)
+            if int(model.geom_bodyid[gid]) == self.robot_id
+            or int(model.body_parentid[int(model.geom_bodyid[gid])]) == self.robot_id
+        }
+
+    def get_pos(self):
+        """Return ``[x, y, z]`` read from the free joint's generalized position."""
+        return self.data.qpos[self.adr : self.adr + 3].copy()
+
+    def get_yaw(self):
+        """Return planar heading (wrapped to ``[-pi, pi)``) from quaternion qpos."""
+        w, x, y, z = self.data.qpos[self.adr + 3 : self.adr + 7]
+        siny_cosp = 2.0 * (w * z + x * y)
+        cosy_cosp = 1.0 - 2.0 * (y * y + z * z)
+        return float(np.arctan2(siny_cosp, cosy_cosp))
+
+    def get_state(self):
+        """Return the planar state ``[x, y, yaw]``."""
+        pos = self.get_pos()
+        return np.array([pos[0], pos[1], self.get_yaw()], dtype=float)
+
+    def get_wheel_speeds(self):
+        """Measured wheel angular velocities [rad/s], in ``WHEEL_JOINTS`` order."""
+        return np.array([self.data.qvel[i] for i in self.joint_dofadrs], dtype=float)
+
+    def get_wheel_speed_targets(self):
+        """Last velocity-actuator targets [rad/s], in ``WHEEL_ACTUATORS`` order."""
+        return np.asarray(self.data.ctrl[self.ctrl_idx], dtype=float).copy()
+
+    def set_ctrl(self, v, w):
+        """Apply a body-frame twist command through the four wheel servos.
+
+        ``v`` is clipped to ``[-max_v, max_v]`` and ``w`` to
+        ``[-max_w, max_w]``.  Positive ``w`` turns left (counter-clockwise).
+        """
+        if not (np.isfinite(v) and np.isfinite(w)):
+            raise ValueError("[LimoRobot] v and w must be finite.")
+        v = float(np.clip(v, -self.max_v, self.max_v))
+        w = float(np.clip(w, -self.max_w, self.max_w))
+        half_track_speed = 0.5 * w * self.track
+        targets = []
+        for turn_sign in self.WHEEL_TURN_SIGNS:
+            wheel_linear = v + turn_sign * half_track_speed
+            targets.append(
+                float(
+                    np.clip(
+                        wheel_linear / self.wheel_radius,
+                        -self.MAX_WHEEL_SPEED,
+                        self.MAX_WHEEL_SPEED,
+                    )
+                )
+            )
+        self.data.ctrl[self.ctrl_idx] = targets
+        return np.asarray(targets, dtype=float)
+
+    def is_collid(self):
+        """True if a robot geom touches a map obstacle/boundary named ``ob_*``."""
+        for i in range(int(self.data.ncon)):
+            g1 = int(self.data.contact[i].geom1)
+            g2 = int(self.data.contact[i].geom2)
+            n1 = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g1) or ""
+            n2 = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_GEOM, g2) or ""
+            robot_obstacle = (n1.startswith("ob_") and g2 in self.robot_geom_ids) or (
+                n2.startswith("ob_") and g1 in self.robot_geom_ids
+            )
+            if robot_obstacle:
+                return True
+        return False
