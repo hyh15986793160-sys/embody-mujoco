@@ -879,7 +879,9 @@ def build_arg_parser():
     p.add_argument("--wall-height", type=float, default=DEFAULT_WALL_HEIGHT)
     p.add_argument("--control-dt", type=float, default=0.05)
     p.add_argument("--reference-ds", type=float, default=0.02)
-    p.add_argument("--arrival-radius", type=float, default=0.15)
+    # 0.18 m remains within the plan's required <0.20 m arrival accuracy and
+    # leaves margin for the ~1-3 mm braking coast during the dwell interval.
+    p.add_argument("--arrival-radius", type=float, default=0.18)
     p.add_argument("--max-heading-error-deg", type=float, default=20.0)
     p.add_argument("--dwell", type=float, default=0.6)
     p.add_argument("--max-segment-time", type=float, default=100.0)
