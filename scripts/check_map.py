@@ -47,7 +47,7 @@ def _route_length(points):
     return float(np.sum(np.hypot(*np.diff(pts, axis=0).T)))
 
 
-def _boundary_wall_fraction(occupancy_up):
+def _boundary_wall_fraction(occupancy_up, resolution=0.05, gap_tolerance_m=0.10):
     """Largest 4-connected free region: fraction of its boundary touching occupied."""
     free = occupancy_up == 0
     structure = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=bool)
@@ -61,8 +61,15 @@ def _boundary_wall_fraction(occupancy_up):
     comp_pad = np.pad(component, 1, mode="constant", constant_values=False)
     occ_pad = np.pad(occupancy_up, 1, mode="constant", constant_values=-1)
     ring = ndimage.binary_dilation(comp_pad, structure=structure) & ~comp_pad
-    touched_occ = int(np.count_nonzero(ring & (occ_pad == 1)))
-    leaked = int(np.count_nonzero(ring & ~(occ_pad == 1)))
+    # SLAM 栅格墙线经常是隔格、毛边的；容忍最多 gap_tolerance_m 的
+    # 小缺口用于判断“闭合”，不会把真正宽的门口当作墙。
+    occupied = occ_pad == 1
+    gap_cells = max(0, int(math.ceil(gap_tolerance_m / resolution)))
+    occupied_near = ndimage.binary_dilation(
+        occupied, structure=structure, iterations=gap_cells
+    ) if gap_cells > 0 else occupied
+    touched_occ = int(np.count_nonzero(ring & occupied_near))
+    leaked = int(np.count_nonzero(ring & ~occupied_near))
     return _fraction(touched_occ, touched_occ + leaked), int(counts[largest_label]), int(n)
 
 
@@ -92,7 +99,15 @@ def _surface_hit_fraction(gridmap, a, b, tolerance_m):
         y = a[1] + t * (b[1] - a[1])
         r, c = gridmap.coor_to_index((x, y))
         if not gridmap.is_valid_index((r, c)):
-            continue
+            # map_saver_cli 会裁掉贴边的部分墙格，外墙面中心可能刚好
+            # 位于图像边界外约一格。只允许在容差半径内夹回边缘搜索。
+            if (
+                r < -radius_cells or r >= height + radius_cells
+                or c < -radius_cells or c >= width + radius_cells
+            ):
+                continue
+            r = int(min(max(r, 0), height - 1))
+            c = int(min(max(c, 0), width - 1))
         r0, r1 = max(0, r - radius_cells), min(height, r + radius_cells + 1)
         c0, c1 = max(0, c - radius_cells), min(width, c + radius_cells + 1)
         rr, cc = np.ogrid[r0:r1, c0:c1]
@@ -234,7 +249,9 @@ def main(argv=None):
               (("occupied", 1), ("free", 0), ("unknown", -1))}
     ratios = {name + "_ratio": _fraction(counts[name], total) for name in counts}
     occupied_up = occ[::-1, :]
-    wall_fraction, largest_free, free_components = _boundary_wall_fraction(occupied_up)
+    wall_fraction, largest_free, free_components = _boundary_wall_fraction(
+        occupied_up, info["resolution"], gap_tolerance_m=0.10
+    )
     noise_ratio, occupied_total, occupied_components = _noise_ratio(occupied_up)
     checks = {
         "known_area": _status(1.0 - ratios["unknown_ratio"] >= args.min_known,
