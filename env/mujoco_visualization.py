@@ -1,7 +1,11 @@
 import os
 from datetime import datetime
 
-import mediapy as media
+try:
+    # 只有录制/保存视频才需要 mediapy；实时 viewer 不应因未装它而失败。
+    import mediapy as media
+except ModuleNotFoundError:  # pragma: no cover - optional at viewer startup
+    media = None
 import mujoco
 import mujoco.viewer
 import numpy as np
