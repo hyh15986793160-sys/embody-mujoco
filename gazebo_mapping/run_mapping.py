@@ -183,6 +183,7 @@ def parse_args(argv=None):
                    help="外层看门狗时间；节点自身路线时限默认 480 s，先于看门狗结束")
     p.add_argument("--ready-timeout", type=float, default=120.0)
     p.add_argument("--no-convert", action="store_true", help="保存后不调用 MuJoCo map_builder")
+    p.add_argument("--no-quality", action="store_true", help="保存后不运行 check_map.py 自动质量验收")
     return p.parse_args(argv)
 
 
@@ -386,6 +387,7 @@ def main(argv=None):
         print("[mapping] WARN: 路线未全部完成；已保留部分地图。可继续查看 RViz/日志或调大时间后重跑。", flush=True)
         # Convert the partial map too: often the arena is already fully covered
         # even though a final return leg timed out.
+    quality_ok = None
     if not args.no_convert:
         venv_python = REPO_ROOT / ".venv" / "bin" / "python"
         if venv_python.is_file():
@@ -396,9 +398,32 @@ def main(argv=None):
             )
             if conv.returncode != 0:
                 print("[mapping] WARN: 地图已保存，但自动转换失败；MuJoCo 主流程不受影响。")
+            elif not args.no_quality:
+                checker = REPO_ROOT / "scripts" / "check_map.py"
+                if checker.is_file():
+                    report = REPO_ROOT / "reports" / f"{yaml.stem}_quality.json"
+                    report.parent.mkdir(parents=True, exist_ok=True)
+                    print("[mapping] 运行 check_map.py 自动质量验收 ...", flush=True)
+                    check_cmd = [str(venv_python), str(checker), "--map", str(yaml), "--json-out", str(report)]
+                    waypoint_yaml = REPO_ROOT / "maps" / "my_waypoints.yaml"
+                    if waypoint_yaml.is_file():
+                        check_cmd += ["--waypoints", str(waypoint_yaml)]
+                    quality = subprocess.run(check_cmd, cwd=str(REPO_ROOT))
+                    quality_ok = quality.returncode == 0
+                    if quality_ok:
+                        print(f"[mapping] QUALITY=PASS report={report}")
+                    else:
+                        print(f"[mapping] WARN: QUALITY=FAIL，地图已保留但未通过自动验收；见 {report}")
+                else:
+                    quality_ok = False
+                    print(f"[mapping] WARN: 缺少自动质量检查脚本 {checker}")
         else:
             print("[mapping] 未找到项目 .venv，跳过自动 map_builder 转换。")
-    return 1 if auto_failed else 0
+    if auto_failed:
+        return 1
+    if quality_ok is False:
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
