@@ -121,8 +121,6 @@ class AutoMapper(Node):
         )
         if self._timer is not None:
             self._timer.cancel()
-        if rclpy.ok():
-            rclpy.shutdown()
 
     def _control(self):
         if self.finished or self.pose is None:
@@ -207,7 +205,12 @@ def main(args=None):
     rc = 0
     try:
         node = AutoMapper()
-        rclpy.spin(node)
+        # Do not call rclpy.shutdown() from inside a timer callback (that can
+        # make the console-script exit nonzero after a successful route).
+        # Leave the context alive until the main loop observes ``finished``
+        # and returns the explicit exit code.
+        while rclpy.ok() and not node.finished:
+            rclpy.spin_once(node, timeout_sec=0.05)
     except KeyboardInterrupt:
         pass
     except Exception as exc:
