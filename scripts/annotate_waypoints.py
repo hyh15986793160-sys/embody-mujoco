@@ -281,7 +281,7 @@ function redraw(){
  const o=off.getContext('2d'),id=o.createImageData(W,H);
  id.data.set(img.data);
  for(let r=0;r<H;r++)for(let c=0;c<W;c++){
-  const ii=r*W+c;const k=(H-1-r)*W+c; // planning grid bottom-up
+  const ii=r*W+c;const k=r*W+c; // INIT.grid is already flipped to top-down image order
   const rawv=rawBytes[ii];
   if(INIT.grid[k]===1 && rawv===0){ // free but inflated -> pink overlay
    const a=.62;
