@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import mujoco
@@ -32,6 +33,11 @@ class LimoEnv:
         self.robot = LimoRobot(self.model, self.data, max_v=max_v, max_w=max_w)
         self.base_z = float(self.model.body_pos[self.robot.robot_id][2])
         self.sim_time = 0.0
+        # Optional wall-clock pacing for an interactive viewer.  None = run as
+        # fast as possible (used by headless tests).  1.0 = real time, 0.5 =
+        # slow motion: one simulated second takes two wall-clock seconds.
+        self.realtime_factor = None
+        self._wall_base = time.monotonic()
         self.viewer = None
         if render:
             from .mujoco_visualization import MujocoViewer
@@ -59,10 +65,21 @@ class LimoEnv:
         self.data.qvel[:] = 0.0
         self.data.ctrl[:] = 0.0
         self.sim_time = 0.0
+        self._wall_base = time.monotonic()
         mujoco.mj_forward(self.model, self.data)
         if self.viewer is not None:
             self.viewer.reset()
         return self.get_state()
+
+    def set_realtime_factor(self, factor):
+        """Enable slow-motion/real-time pacing, or pass None to disable it."""
+        if factor is not None:
+            factor = float(factor)
+            if not np.isfinite(factor) or factor <= 0.0:
+                raise ValueError("[LimoEnv] realtime factor must be positive or None.")
+        self.realtime_factor = factor
+        if factor is not None:
+            self._wall_base = time.monotonic() - self.sim_time / factor
 
     def get_state(self):
         return self.robot.get_state()
@@ -79,6 +96,11 @@ class LimoEnv:
         self.sim_time += self.dt
         if self.viewer is not None and self.viewer.is_running():
             self.viewer.render()
+        if self.realtime_factor is not None:
+            target_wall = self._wall_base + self.sim_time / self.realtime_factor
+            delay = target_wall - time.monotonic()
+            if delay > 0.0:
+                time.sleep(delay)
         return self.get_state(), bool(self.robot.is_collid())
 
     def zero_control(self):
