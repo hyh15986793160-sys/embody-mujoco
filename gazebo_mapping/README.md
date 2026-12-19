@@ -10,9 +10,14 @@
 - 仅依赖系统安装的 ROS 2 Humble、Gazebo Classic 11、`slam_toolbox`、`nav2_map_server`、
   `teleop_twist_keyboard`、`rviz2`（apt 软件，不是另一个课程仓库）。
 - `ros_ws/src/limo_patrol_mapping` 是只负责建图的精简 ROS 包，不包含手势识别、UDP 桥或旧控制节点。
-- `ros_ws/src/limo_car` 是从官方 `agilexrobotics/limo_ros2`（`humble`，Apache-2.0）
-  嵌入的 LIMO 模型/URDF 子集；保留全部 xacro 文本与渲染所需的两个 `.dae` 网格，
-  去掉了未使用的 `.stl`，所以无需从 `~/yolo-ros` 解析 LIMO 模型。
+- `ros_ws/src/limo_description` 是从官方 `agilexrobotics/limo_ros2`（`humble`）嵌入的
+  official LIMO description，当前实际使用 `urdf/limo_four_diff.xacro`：**四轮差速模式**，
+  通过官方 `libgazebo_ros_diff_drive.so` 同时驱动前左/前右/后左/后右四个车轮。
+  这是对官方源码的唯一集成改动：删除其 `odom:=/odometry` 重映射，让话题保持本项目的 `/odom`。
+  保留全部 xacro 与两个 DAE 网格，去掉未使用的 STL；不再使用旧 `limo_car` 的“仅后轮驱动”。
+- 官方 `agilexrobotics/Agilex-College` 的 `mujoco_demo/limo_pro` 也是四轮差速（四个 wheel hinge
+  直接驱动）；本项目 MuJoCo LIMO 与之同为四轮差速，但尺寸/质量继续使用课程实车的 URDF 数值
+  （track 0.14、wheelbase 0.20、r 0.045、base 2.1557 kg、wheel 0.5 kg），不照搬 LIMO Pro 的 0.13/0.05/3 kg。
 - 这里的 `build/install/log` 都由 `.gitignore` 排除，可随时重建。
 
 ## 首次编译
@@ -123,5 +128,9 @@ bash ~/embody-mujoco/gazebo_mapping/ros_ws/src/limo_patrol_mapping/scripts/save_
 
 8 m×8 m 封闭场地：外边墙 + 两面房间隔墙 + 中央障碍，墙高 0.8 m、厚 0.15 m，
 门洞/通道 >2 m；初始位姿 `(0,0,0)`，四周留足激光建图特征。
-LIMO 的 `laser_link` 来自官方 URDF 宏，Sensor 插件输出 `/scan`（约 10 Hz）；
-`/odom` 约 100 Hz。**不启动** `gesture_commander`、fake、`limo_base`。
+LIMO 使用官方 `limo_description/urdf/limo_four_diff.xacro`：四个轮子都由差速插件驱动，
+`laser_link` Sensor 输出 `/scan`（10 Hz，120 线，0.3–15 m，带 0.01 m 高斯噪声），
+`/imu/data` 由官方模型发布，`/odom` 由四轮差速插件发布。**不启动**
+`gesture_commander`、fake、`limo_base`。官方不同历史模型文件的轮距字段并不一致
+（旧 `limo_ackerman` 用 0.14，`limo_four_diff` 用 0.13/插件 0.172，实车驱动源码用 0.172）；
+本项目 MuJoCo 明确按课程 URDF 的 0.14 建模，Gazebo 直接采用官方四差速模型默认值。

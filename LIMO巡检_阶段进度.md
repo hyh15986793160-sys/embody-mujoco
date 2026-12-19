@@ -16,7 +16,7 @@
 | `scripts/map_builder.py` | pgm+yaml → `ob_*` box 障碍（矩形合并）+ 四面边界墙 + 膨胀规划栅格 `.npz/.npy` | 在 6 m×6 m demo 上通过 |
 | `maps/demo_map.pgm/.yaml`、`demo_waypoints.yaml` | 120×120、0.05 m 分辨率的 6 m 测试地图与 A/B/C 巡检点 | 可用于单测 |
 | `scripts/run_patrol.py` | A* + 路径 shortcut/圆角平滑 + 现有 `MPCController` + 四轮 LIMO 的巡检原型 | **部分通过，回程未通过** |
-| `gazebo_mapping/` | 可选、项目内自包含的 Gazebo Classic 建图工具：独立 ROS 2 包 `limo_patrol_mapping`、嵌入的官方 `limo_car`、8 m×8 m 测试 arena、通用 `run_mapping.py` | 已写并推送分支；虚拟机待按 README 编译验证 |
+| `gazebo_mapping/` | 可选、项目内自包含的 Gazebo Classic 建图工具：独立 ROS 2 包 `limo_patrol_mapping`、嵌入的官方 `limo_description` 四轮差速模型、8 m×8 m 测试 arena、通用 `run_mapping.py` | Gazebo 已从“仅后轮驱动”修正为官方四轮差速；待虚拟机重编译验证 |
 | `gazebo_mapping/run_mapping.py --auto` | 自动司机节点：`/odom` 闭环转向/直行/减速，按 `config/arena_tour.yaml` 覆盖当前 arena，完成后自动保存/退出 | 已写并推送分支；待虚拟机实跑验证 |
 
 ## 目前已经验证的
@@ -36,7 +36,7 @@
 - `test_limo_map.py` 正式自动断言还没写。
 - `gazebo_mapping/` 的独立 ROS 工作区尚未在虚拟机重新编译/完整回归；此前旧 `yolo-ros` 分支上的同名建图包已实测 `/scan≈9.99 Hz`、`/odom≈100 Hz`、`slam_toolbox` 收到扫描并生成地图。
 - 虚拟机已保存第一张 `maps/my_map.pgm`、`maps/my_map.yaml`（158×158、0.05 m、origin≈[-3.94,-3.94,0]）；尚未做栅格连通性/噪点/巡检点适用性检查，也尚未提交到本分支。
-- `/imu/data` 未发布（官方 URDF 只有 IMU link，无传感器插件）；当前方案只要求激光和里程计，不影响 SLAM。
+- 早期手搭的 `limo_car + 仅后轮 diff_drive` Gazebo 模型不是官方驱动方式，已由嵌入的官方 `limo_description/urdf/limo_four_diff.xacro`（四轮差速插件）取代；官方模型自带 `/imu/data`，但当前巡检/SLAM 只依赖激光与里程计。
 - 尚未用真实 SLAM 地图验证；GUI viewer / 录制 / 最终 README 与实验报告尚未补全。
 
 ## 在虚拟机中快速验证本分支现有部分

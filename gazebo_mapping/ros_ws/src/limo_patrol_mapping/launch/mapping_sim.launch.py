@@ -1,4 +1,4 @@
-﻿"""Gazebo + LIMO laser + slam_toolbox mapping only.
+"""Gazebo + LIMO laser + slam_toolbox mapping only.
 
 This launch deliberately does NOT start gesture_commander, fake gesture
 input, gesture_bridge, or limo_base.  The only /cmd_vel source during mapping
@@ -24,7 +24,14 @@ from launch.actions import RegisterEventHandler
 
 def generate_launch_description():
     pkg = get_package_share_directory("limo_patrol_mapping")
-    urdf = os.path.join(pkg, "urdf", "limo_sim.urdf.xacro")
+    # Use AgileX's official four-wheel-differential LIMO description verbatim
+    # (except its odom topic remap in our vendored copy).  The course plan's
+    # MuJoCo model also deliberately uses four-wheel differential mode.
+    urdf = os.path.join(
+        get_package_share_directory("limo_description"),
+        "urdf",
+        "limo_four_diff.xacro",
+    )
     robot_description = xacro.process_file(urdf).toxml()
     default_world = os.path.join(pkg, "worlds", "patrol_world.world")
     rviz_config = os.path.join(pkg, "rviz", "mapping.rviz")

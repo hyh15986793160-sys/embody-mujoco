@@ -13,7 +13,6 @@ setup(
         ("share/" + package_name, ["package.xml"]),
         ("share/" + package_name + "/launch", glob("launch/*.launch.py")),
         ("share/" + package_name + "/config", glob("config/*.yaml")),
-        ("share/" + package_name + "/urdf", glob("urdf/*")),
         ("share/" + package_name + "/worlds", glob("worlds/*.world")),
         ("share/" + package_name + "/rviz", glob("rviz/*")),
     ],

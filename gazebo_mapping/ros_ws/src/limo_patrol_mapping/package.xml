@@ -18,7 +18,7 @@
   <exec_depend>nav2_map_server</exec_depend>
   <exec_depend>teleop_twist_keyboard</exec_depend>
   <exec_depend>rviz2</exec_depend>
-  <exec_depend>limo_car</exec_depend>
+  <exec_depend>limo_description</exec_depend>
 
   <export>
     <build_type>ament_python</build_type>
