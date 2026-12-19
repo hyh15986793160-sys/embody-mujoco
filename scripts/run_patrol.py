@@ -422,6 +422,8 @@ class PatrolRunner:
                 viewer.draw_point([p[0], p[1], z], size=0.012,
                                   rgba=np.array([0.1, 0.55, 1.0, 1.0]))
             viewer.render()
+            # Slow the *display* without changing controller timing or metrics.
+            env.set_realtime_factor(self.args.realtime_factor)
             return viewer
         except Exception as exc:
             self._log(f"[patrol] Viewer unavailable ({type(exc).__name__}: {exc}); continuing headless.")
@@ -501,6 +503,7 @@ class PatrolRunner:
                 "type": "existing MPCController (CasADi/IPOPT)",
                 "horizon": int(args.horizon), "dt": float(args.control_dt),
                 "speed_ref": float(args.speed), "max_v": float(args.mpc_max_v),
+                "viewer_realtime_factor": float(args.realtime_factor),
                 "max_w": float(args.mpc_max_w),
                 "w_feedforward_scale": float(args.w_feedforward_scale),
                 "w_command_gain": float(args.w_gain), "v_command_gain": float(args.v_gain),
@@ -863,6 +866,8 @@ def build_arg_parser():
     p.add_argument("--loop", action=argparse.BooleanOptionalAction, default=None)
     p.add_argument("--laps", type=int, default=1)
     p.add_argument("--speed", type=float, default=0.24)
+    p.add_argument("--realtime-factor", type=float, default=0.8,
+                   help="GUI播放倍率：1=实时，0.5=半速慢动作，0.8=默认略慢于实时；headless 不受影响")
     p.add_argument("--horizon", type=int, default=14)
     p.add_argument("--mpc-max-v", type=float, default=0.25)
     p.add_argument("--mpc-max-w", type=float, default=1.20)
@@ -909,6 +914,8 @@ def main(argv=None):
     args = build_arg_parser().parse_args(argv)
     if args.laps < 1:
         raise SystemExit("--laps must be >= 1")
+    if args.realtime_factor <= 0:
+        raise SystemExit("--realtime-factor must be positive")
     if not (0.0 < args.arrival_radius <= args.acceptance_radius < 0.20):
         raise SystemExit("--arrival-radius must be >0 and <= --acceptance-radius, which must be <0.20 m")
     if args.map_yaml is None:
