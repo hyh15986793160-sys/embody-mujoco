@@ -88,3 +88,21 @@ python test_track_image_opt.py --image media/case_scribble.png --headless
 ```
 
 原始项目来自 [Hucheyu1/Mujoco_MobileRobot](https://github.com/Hucheyu1/Mujoco_MobileRobot)（上游仓库未附许可证，仅用于课程学习与实验），本仓库在此基础上进行修改与扩展。
+
+---
+
+## LIMO MuJoCo 巡检项目（课程实车 URDF）
+
+本分支在原有 MuJoCo 移动机器人项目上新增了完整的课程 LIMO 巡检子项目：
+
+- **模型/适配**：`env/assets/limo/limo.xml`（四轮差速，track 0.14、wheelbase 0.20、r 0.045、base 2.1557 kg + 四轮各 0.5 kg）、`env/robot.py::LimoRobot`、`env/limo_env.py`。
+- **地图转换**：`scripts/map_builder.py` 把 ROS `map_server` 的 `pgm+yaml` 转成 `GridMap2D` 规划栅格和带 `ob_*` boxes 的 MuJoCo 场景。
+- **巡检主程序**：`scripts/run_patrol.py`，A* + 安全平滑 + 原有 `MPCController`，支持 `--headless` 验收、MuJoCo GUI 与 `--realtime-factor` 慢放。
+- **质量与标定**：`scripts/check_map.py` 自动检查地图；`scripts/annotate_waypoints.py` 在浏览器中按顺序点选巡检过程点、自动分类转角并验证 A* 连通。
+- **Gazebo 建图工具**：`gazebo_mapping/`（项目内自包含，不再依赖旧 yolo 仓库）；使用官方 `limo_description/limo_four_diff.xacro` 四轮差速模型、自写 8 m×8 m arena、`slam_toolbox` 与 `nav2_map_server`。支持手动建图流程与已知场地的固定路线 `--auto` 模式。
+- **自动验收**：`test_limo_map.py`（11项测试）；`maps/demo_map.*` 为自测兜底，`maps/my_map.*` 与 `maps/waypoints.*` 为虚拟机上真实验收地图/路线。
+- **报告与待办**：
+  - [LIMO巡检_任务报告.md](LIMO巡检_任务报告.md)：我们做了什么、做到什么程度、具体怎么建图/标注/在MuJoCo运行、官方依据和 sim-to-real 差异。
+  - [LIMO巡检_实车部署TODO.md](LIMO巡检_实车部署TODO.md)：后续真实小车闭环待做清单，本轮未实施。
+
+阶段状态：**Gazebo/SLAM 建图 → 地图验收 → 关键点标定 → MuJoCo 五点闭环巡检全部通过自动验收；实车部署仍为待办。**
