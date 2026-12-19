@@ -505,6 +505,8 @@ class PatrolRunner:
                 "w_feedforward_scale": float(args.w_feedforward_scale),
                 "w_command_gain": float(args.w_gain), "v_command_gain": float(args.v_gain),
                 "w_boost": float(args.w_boost), "w_boost_scale": float(args.w_boost_scale),
+                "brake_trigger_radius_m": float(args.arrival_radius),
+                "acceptance_radius_m": float(args.acceptance_radius),
             },
             "initial_state": [float(v) for v in state],
             "visited_waypoints": [first["name"]],
@@ -703,7 +705,11 @@ class PatrolRunner:
                     heading_err = float(wrap_pi(state[2] - heading_ref))
                     seg_record = {
                         "index": seg_i + 1, "from": from_name, "to": goal_wp["name"],
-                        "success": bool(arrival_dist <= goal_tol and abs(heading_err) <= math.radians(args.max_heading_error_deg)),
+                        # ``arrival_radius`` triggers braking; a few millimetres
+                        # of coasting during the dwell is allowed as long as the
+                        # final parked error remains inside the plan's <0.20 m
+                        # acceptance bound (default acceptance: 0.195 m).
+                        "success": bool(arrival_dist <= args.acceptance_radius and abs(heading_err) <= math.radians(args.max_heading_error_deg)),
                         "arrival_distance_m": arrival_dist,
                         "heading_error_deg": float(math.degrees(heading_err)),
                         "arrival_time_s": float(seg_time),
@@ -882,6 +888,8 @@ def build_arg_parser():
     # 0.18 m remains within the plan's required <0.20 m arrival accuracy and
     # leaves margin for the ~1-3 mm braking coast during the dwell interval.
     p.add_argument("--arrival-radius", type=float, default=0.18)
+    p.add_argument("--acceptance-radius", type=float, default=0.195,
+                   help="停车驻留后的最终合格半径，必须小于方案要求的 0.20 m")
     p.add_argument("--max-heading-error-deg", type=float, default=20.0)
     p.add_argument("--dwell", type=float, default=0.6)
     p.add_argument("--max-segment-time", type=float, default=100.0)
@@ -901,6 +909,8 @@ def main(argv=None):
     args = build_arg_parser().parse_args(argv)
     if args.laps < 1:
         raise SystemExit("--laps must be >= 1")
+    if not (0.0 < args.arrival_radius <= args.acceptance_radius < 0.20):
+        raise SystemExit("--arrival-radius must be >0 and <= --acceptance-radius, which must be <0.20 m")
     if args.map_yaml is None:
         args.map_yaml = str(_auto_default("my_map.yaml", "demo_map.yaml"))
     if args.waypoints is None:
