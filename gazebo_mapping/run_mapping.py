@@ -179,7 +179,8 @@ def parse_args(argv=None):
                    help="无人值守：用 odom 闭环自动司机走覆盖路线，走完自动停车/保存/退出")
     p.add_argument("--auto-route", default=None,
                    help="自动司机路线 YAML；默认包内 config/arena_tour.yaml")
-    p.add_argument("--auto-timeout", type=float, default=360.0)
+    p.add_argument("--auto-timeout", type=float, default=540.0,
+                   help="外层看门狗时间；节点自身路线时限默认 480 s，先于看门狗结束")
     p.add_argument("--ready-timeout", type=float, default=120.0)
     p.add_argument("--no-convert", action="store_true", help="保存后不调用 MuJoCo map_builder")
     return p.parse_args(argv)
@@ -240,6 +241,8 @@ def main(argv=None):
     mapper = None
     mapper_reader = None
     saved = False
+    save_prefix = prefix
+    auto_failed = False
     try:
         print(f"[mapping] 等待 {PACKAGE_NAME} 启动、Gazebo spawn 和 SLAM 激活（最多 {args.ready_timeout:.0f} s）...", flush=True)
         start = time.time()
@@ -282,19 +285,37 @@ def main(argv=None):
             mapper_reader.start()
             print("[mapping] 自动沿覆盖路线行驶，无需键盘；走完会自动保存并退出。", flush=True)
             m_start = time.time()
+            watchdog_timed_out = False
             while mapper.poll() is None:
                 if time.time() - m_start > args.auto_timeout:
-                    raise RuntimeError(f"自动司机超时 ({args.auto_timeout:.0f}s)")
+                    watchdog_timed_out = True
+                    print(f"[mapping] 自动司机达到外层时限 {args.auto_timeout:.0f}s，停止电机并保留当前地图 ...", flush=True)
+                    try:
+                        os.killpg(mapper.pid, signal.SIGINT)
+                        mapper.wait(timeout=5)
+                    except Exception:
+                        try:
+                            os.killpg(mapper.pid, signal.SIGKILL)
+                        except Exception:
+                            pass
+                    break
                 if proc.poll() is not None:
                     raise RuntimeError(f"自动行驶中 mapping launch 退出，exit={proc.returncode}")
                 time.sleep(0.25)
             mapper_reader.join(timeout=3)
-            if mapper.returncode != 0:
-                raise RuntimeError(f"自动司机未成功完成，exit={mapper.returncode}；查看 above auto_mapper 日志")
-            # Allow SLAM to fold in the final stationary scans before saving.
+            if watchdog_timed_out or mapper.returncode != 0:
+                auto_failed = True
+                save_prefix = prefix + "_partial"
+                print(
+                    f"[mapping] 自动司机未完整走完路线（exit={mapper.returncode}）。"
+                    f"不退出丢失数据：仍将保存当前 /map 到 {save_prefix}.{{pgm,yaml}}，"
+                    "然后自动转换为 MuJoCo 场景。",
+                    flush=True,
+                )
+            # Always stop the motors, including the timeout/partial-map path.
             stop_robot()
             time.sleep(2.0)
-            print("[mapping] 自动路线完成，开始保存地图 ...", flush=True)
+            print("[mapping] 开始保存地图 ...", flush=True)
         else:
             opened = False
             if args.teleop == "auto":
@@ -314,7 +335,7 @@ def main(argv=None):
         save_attempts = 0
         while True:
             save_attempts += 1
-            rc = subprocess.run(["bash", str(SAVE_SCRIPT), prefix], env=env).returncode
+            rc = subprocess.run(["bash", str(SAVE_SCRIPT), save_prefix], env=env).returncode
             if rc == 0:
                 saved = True
                 break
@@ -356,11 +377,15 @@ def main(argv=None):
 
     if not saved:
         return 1
-    pgm, yaml = Path(prefix + ".pgm"), Path(prefix + ".yaml")
+    pgm, yaml = Path(save_prefix + ".pgm"), Path(save_prefix + ".yaml")
     if not (pgm.is_file() and pgm.stat().st_size > 0 and yaml.is_file() and yaml.stat().st_size > 0):
         print("[mapping] ERROR: 保存结果缺失或为空", file=sys.stderr)
         return 1
     print(f"[mapping] 已保存: {pgm} ({pgm.stat().st_size} bytes), {yaml} ({yaml.stat().st_size} bytes)")
+    if auto_failed:
+        print("[mapping] WARN: 路线未全部完成；已保留部分地图。可继续查看 RViz/日志或调大时间后重跑。", flush=True)
+        # Convert the partial map too: often the arena is already fully covered
+        # even though a final return leg timed out.
     if not args.no_convert:
         venv_python = REPO_ROOT / ".venv" / "bin" / "python"
         if venv_python.is_file():
@@ -373,7 +398,7 @@ def main(argv=None):
                 print("[mapping] WARN: 地图已保存，但自动转换失败；MuJoCo 主流程不受影响。")
         else:
             print("[mapping] 未找到项目 .venv，跳过自动 map_builder 转换。")
-    return 0
+    return 1 if auto_failed else 0
 
 
 if __name__ == "__main__":
