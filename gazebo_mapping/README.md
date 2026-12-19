@@ -82,6 +82,13 @@ python3 gazebo_mapping/run_mapping.py --auto --out maps/my_map_auto
 随后 `run_mapping.py` 在 SLAM 仍在线时自动保存地图、关闭 launch、调用 `map_builder`。
 无需人工按 Enter，也无需遥操作窗口。
 
+自动模式默认路线时限已设为 480 s（看门狗 540 s）。如果仍然超时、司机异常退出或只走了
+部分路线，脚本**不会直接丢图**：它会先停车，再把当前 `/map` 保存为
+`<输出前缀>_partial.pgm/.yaml` 并照样生成 MuJoCo 网格，最后以非 0 状态码说明未完整完成。
+只有日志出现 `AUTO_MAPPER_DONE success=True ... reason=route_complete`，才表示自动化路线
+11/11 全部到位并已保存为正常输出名；覆盖是否足够仍应结合保存后的栅格/墙闭合和 MuJoCo
+膨胀后的可通行性检查，而不是只看 RViz 截图。
+
 说明：`--auto` 的默认路线是为 `patrol_world.world` 设计的无碰撞覆盖路线；换完全不同的
 world 时，通过 `--auto-route another_route.yaml` 提供该场的路线（坐标为 odom/map 世界坐标）。
 它在已有边界/障碍的已知场地内自动行驶，**不是**在任意未知迷宫里做 frontier exploration。
