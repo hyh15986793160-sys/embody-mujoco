@@ -13,7 +13,9 @@ reacquire_heading_deg: 18.0
 arrival_tolerance: 0.085
 settle_time: 0.45
 waypoint_timeout: 45.0
-max_total_time: 300.0
+# The vehicle turns slowly in Gazebo (front wheels are passive, rear diff only).
+# 300 s was too tight: a clean run reached waypoint 8/11 then 9/11 in 300 s.
+max_total_time: 480.0
 log_interval: 2.0
 
 # Start pose is the Gazebo spawn pose (0, 0, yaw=0, facing +x).
