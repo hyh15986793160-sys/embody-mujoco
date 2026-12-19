@@ -56,6 +56,7 @@ python3 gazebo_mapping/run_mapping.py
 --out PREFIX       输出地图前缀；默认 ~/embody-mujoco/maps/my_map
 --no-rviz          不启动 RViz（虚拟机更省资源）
 --no-convert       只保存 pgm+yaml，不自动调用 MuJoCo map_builder
+--no-quality       转换但不运行自动质量验收
 --build            源码变化后强制重建 ROS 工作区
 --teleop manual    不自动开新窗口，只提示你在另一个终端运行 teleop
 --keep-existing    不自动 pkill 残留 gzserver/gzclient
@@ -91,8 +92,27 @@ python3 gazebo_mapping/run_mapping.py --auto --out maps/my_map_auto
 部分路线，脚本**不会直接丢图**：它会先停车，再把当前 `/map` 保存为
 `<输出前缀>_partial.pgm/.yaml` 并照样生成 MuJoCo 网格，最后以非 0 状态码说明未完整完成。
 只有日志出现 `AUTO_MAPPER_DONE success=True ... reason=route_complete`，才表示自动化路线
-11/11 全部到位并已保存为正常输出名；覆盖是否足够仍应结合保存后的栅格/墙闭合和 MuJoCo
-膨胀后的可通行性检查，而不是只看 RViz 截图。
+11/11 全部到位并已保存为正常输出名。随后 `run_mapping.py` 会自动调用
+`scripts/check_map.py` 对落盘地图做质量硬检查并输出 `reports/<地图名>_quality.json`；
+最终日志 `QUALITY=PASS` 且进程返回 0，才表示“路线完成 + 地图质量自动验收通过”。
+
+## 自动地图质量验收 `scripts/check_map.py`
+
+```bash
+cd ~/embody-mujoco
+.venv/bin/python scripts/check_map.py \
+  --map maps/my_map_auto.yaml \
+  --waypoints maps/my_waypoints.yaml \
+  --json-out reports/my_map_auto_quality.json
+```
+
+`--profile patrol_world`（默认）会检查默认 8×8 m 场地的期望覆盖率、四面外墙、两面隔墙、
+中央柱的表面是否都被占据栅格扫到；generic world 用 `--profile generic`。
+两种 profile 都检查已知区域比例、空闲面积、小碎点噪声比例、最大自由连通区域是否被墙闭合。
+提供 `--waypoints` 时再检查每个巡检点原始占用为自由且在安全膨胀栅格内空闲、
+每段相邻点及 `loop: true` 回程的 A* 连通性并给出各段规划长度。
+阈值可通过 `--min-known`、`--min-free`、`--max-noise`、`--min-boundary-wall` 等显式覆盖。
+退出码 `0` 通过、`1` 未通过、`2` 输入无法解析。
 
 说明：`--auto` 的默认路线是为 `patrol_world.world` 设计的无碰撞覆盖路线；换完全不同的
 world 时，通过 `--auto-route another_route.yaml` 提供该场的路线（坐标为 odom/map 世界坐标）。
